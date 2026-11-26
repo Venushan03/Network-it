@@ -1,0 +1,385 @@
+name: Build VENU Network Toolkit APK
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Generate project files
+        run: |
+          cat > settings.gradle.kts <<'VENU_EOF'
+          pluginManagement {
+              repositories { google(); maven("https://maven-central.storage-download.googleapis.com/maven2/"); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); maven("https://maven-central.storage-download.googleapis.com/maven2/"); mavenCentral() }
+          }
+          rootProject.name = "VENU-Network-Toolkit"
+          include(":app")
+          VENU_EOF
+          cat > build.gradle.kts <<'VENU_EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          VENU_EOF
+          cat > gradle.properties <<'VENU_EOF'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          org.gradle.parallel=true
+          VENU_EOF
+          mkdir -p app
+          cat > app/build.gradle.kts <<'VENU_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+          android {
+              namespace = "com.venu.networktoolkit"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.venu.networktoolkit"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+              buildFeatures { compose = true }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation("androidx.activity:activity-compose:1.10.0")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+              debugImplementation("androidx.compose.ui:ui-tooling")
+          }
+          VENU_EOF
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'VENU_EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+              <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
+              <application
+                  android:allowBackup="true"
+                  android:label="VENU Network Toolkit"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
+                  android:usesCleartextTraffic="false"
+                  android:supportsRtl="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          VENU_EOF
+          mkdir -p app/src/main/java/com/venu/networktoolkit
+          cat > app/src/main/java/com/venu/networktoolkit/MainActivity.kt <<'VENU_EOF'
+          package com.venu.networktoolkit
+          import android.content.Context
+          import android.net.ConnectivityManager
+          import android.net.wifi.WifiManager
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.compose.foundation.horizontalScroll
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.async
+          import kotlinx.coroutines.awaitAll
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.sync.Semaphore
+          import kotlinx.coroutines.sync.withPermit
+          import kotlinx.coroutines.withContext
+          import org.json.JSONObject
+          import java.io.BufferedReader
+          import java.io.InputStreamReader
+          import java.net.HttpURLConnection
+          import java.net.InetAddress
+          import java.net.InetSocketAddress
+          import java.net.NetworkInterface
+          import java.net.Socket
+          import java.net.URL
+          import java.util.Collections
+          import java.util.concurrent.atomic.AtomicLong
+          import kotlin.math.pow
+          val Navy = Color(0xFF081321)
+          val Panel = Color(0xFF12243A)
+          val Blue = Color(0xFF2589FF)
+          val Muted = Color(0xFF9DB0C8)
+          val Good = Color(0xFF39D98A)
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { VenuApp(this) }
+              }
+          }
+          @Composable
+          fun VenuApp(context: Context) {
+              val tabs = listOf("WiFi", "Monitor", "AI", "Ping", "Subnet", "Ports", "DNS", "Route", "Speed", "History")
+              var selected by remember { mutableIntStateOf(0) }
+              var history by remember { mutableStateOf(loadHistory(context)) }
+              val net = remember { NetState(context.applicationContext) }
+              MaterialTheme(
+                  colorScheme = darkColorScheme(
+                      primary = Blue, secondary = Good, background = Navy, surface = Panel,
+                      onPrimary = Color.White, onBackground = Color.White, onSurface = Color.White
+                  )
+              ) {
+                  Scaffold(
+                      containerColor = Navy,
+                      bottomBar = {
+                          val icons = listOf(
+                              Icons.Default.Wifi, Icons.Default.Insights, Icons.Default.AutoAwesome,
+                              Icons.Default.NetworkPing, Icons.Default.Calculate, Icons.Default.Router,
+                              Icons.Default.Dns, Icons.Default.Route, Icons.Default.Speed, Icons.Default.History
+                          )
+                          Row(
+                              Modifier.fillMaxWidth().background(Panel).navigationBarsPadding()
+                                  .horizontalScroll(rememberScrollState())
+                          ) {
+                              tabs.forEachIndexed { i, label ->
+                                  val on = selected == i
+                                  Column(
+                                      Modifier.clickable { selected = i }.padding(horizontal = 14.dp, vertical = 8.dp),
+                                      horizontalAlignment = Alignment.CenterHorizontally
+                                  ) {
+                                      Icon(icons[i], contentDescription = label, tint = if (on) Blue else Muted)
+                                      Text(
+                                          label, fontSize = 10.sp, color = if (on) Blue else Muted,
+                                          fontWeight = if (on) FontWeight.Bold else FontWeight.Normal
+                                      )
+                                  }
+                              }
+                          }
+                      }
+                  ) { padding ->
+                      Column(Modifier.fillMaxSize().padding(padding)) {
+                          Header()
+                          when (selected) {
+                              0 -> WifiScreen(context, onLog = { history = addHistory(context, it) })
+                              1 -> MonitorScreen(net)
+                              2 -> AiScreen(net)
+                              3 -> PingScreen(onLog = { history = addHistory(context, it) })
+                              4 -> SubnetScreen()
+                              5 -> PortScreen(onLog = { history = addHistory(context, it) })
+                              6 -> DnsScreen(onLog = { history = addHistory(context, it) })
+                              7 -> RouteScreen()
+                              8 -> SpeedScreen()
+                              9 -> HistoryScreen(history, onClear = { clearHistory(context); history = emptyList() })
+                          }
+                      }
+                  }
+              }
+          }
+          @Composable
+          fun Header() {
+              Row(Modifier.fillMaxWidth().background(Navy).padding(horizontal = 18.dp, vertical = 14.dp),
+                  verticalAlignment = Alignment.CenterVertically) {
+                  Box(Modifier.size(42.dp).background(Blue, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
+                      Icon(Icons.Default.Hub, null, tint = Color.White)
+                  }
+                  Spacer(Modifier.width(12.dp))
+                  Column(Modifier.weight(1f)) {
+                      Text("VENU", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                      Text("NETWORK TOOLKIT", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
+                  }
+                  Text("PRO", color = Good, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
+          }
+          @Composable
+          fun Page(content: @Composable ColumnScope.() -> Unit) {
+              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+          }
+          @Composable
+          fun SectionTitle(title: String, subtitle: String = "") {
+              Column {
+                  Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                  if (subtitle.isNotBlank()) Text(subtitle, color = Muted, fontSize = 12.sp)
+              }
+          }
+          @Composable
+          fun PanelCard(content: @Composable ColumnScope.() -> Unit) {
+              Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp),
+                  modifier = Modifier.fillMaxWidth()) {
+                  Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+              }
+          }
+          @Composable
+          fun ActionButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+              Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().height(49.dp),
+                  shape = RoundedCornerShape(13.dp), colors = ButtonDefaults.buttonColors(containerColor = Blue)) {
+                  Text(text, fontWeight = FontWeight.Bold)
+              }
+          }
+          @Composable
+          fun Field(value: String, onValue: (String) -> Unit, label: String, hint: String = "") {
+              OutlinedTextField(value, onValue, modifier = Modifier.fillMaxWidth(), label = { Text(label) },
+                  placeholder = { if (hint.isNotBlank()) Text(hint, color = Muted) },
+                  singleLine = true, colors = OutlinedTextFieldDefaults.colors(
+                      focusedBorderColor = Blue, unfocusedBorderColor = Muted.copy(alpha = .45f),
+                      focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                      focusedLabelColor = Blue, unfocusedLabelColor = Muted
+                  ))
+          }
+          @Composable
+          fun ResultText(text: String) {
+              Text(text, color = Color(0xFFE3EDF9), fontSize = 13.sp, lineHeight = 19.sp)
+          }
+          data class WifiInfoData(val ip: String, val gateway: String, val mask: String, val cidr: Int, val ssid: String)
+          fun wifiInfo(context: Context): WifiInfoData {
+              var ip = try {
+                  Collections.list(NetworkInterface.getNetworkInterfaces()).flatMap { Collections.list(it.inetAddresses) }
+                      .firstOrNull { !it.isLoopbackAddress && it is java.net.Inet4Address }?.hostAddress ?: "Unavailable"
+              } catch (_: Exception) { "Unavailable" }
+              var gateway = "Unavailable"
+              var ssid = "Unavailable"
+              var mask = "255.255.255.0"
+              var prefixLength = 24
+              try {
+                  val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                  @Suppress("DEPRECATION")
+                  val dhcp = wm.dhcpInfo
+                  if (dhcp.ipAddress != 0) ip = intToIp(dhcp.ipAddress)
+                  if (dhcp.gateway != 0) gateway = intToIp(dhcp.gateway)
+                  if (dhcp.netmask != 0) {
+                      mask = intToIp(dhcp.netmask)
+                      prefixLength = Integer.bitCount(dhcp.netmask)
+                  }
+                  @Suppress("DEPRECATION")
+                  val raw = wm.connectionInfo.ssid
+                  if (!raw.isNullOrBlank() && raw != "<unknown ssid>") ssid = raw.trim('"')
+              } catch (_: Exception) {}
+              val networkBase = try {
+                  longToIp(ipToLong(ip) and ipToLong(mask))
+              } catch (_: Exception) { "Unknown" }
+              return WifiInfoData(ip, gateway, mask, prefixLength, "$ssid|$networkBase")
+          }
+          fun intToIp(v: Int) = "${v and 255}.${v shr 8 and 255}.${v shr 16 and 255}.${v shr 24 and 255}"
+          fun probeHost(host: String): String? {
+              var alive = false
+              try {
+                  val p = Runtime.getRuntime().exec(arrayOf("ping", "-c", "1", "-W", "1", host))
+                  alive = p.waitFor() == 0
+              } catch (_: Exception) {}
+              if (!alive) {
+                  for (port in intArrayOf(80, 443, 445, 139, 22, 53, 8080, 62078, 5555)) {
+                      try {
+                          Socket().use { it.connect(InetSocketAddress(host, port), 250) }
+                          alive = true; break
+                      } catch (e: java.net.ConnectException) {
+                          if (e.message?.contains("refused", true) == true) { alive = true; break }
+                      } catch (_: Exception) {}
+                  }
+              }
+              if (!alive) return null
+              val name = try {
+                  InetAddress.getByName(host).canonicalHostName.takeIf { it != host } ?: "Unknown host"
+              } catch (_: Exception) { "Unknown host" }
+              return "$host  •  $name  •  Online"
+          }
+          @Composable
+          fun WifiScreen(context: Context, onLog: (String) -> Unit) {
+              val scope = rememberCoroutineScope()
+              val info = remember { wifiInfo(context) }
+              var scanning by remember { mutableStateOf(false) }
+              var devices by remember { mutableStateOf(listOf<String>()) }
+              val parts = info.ssid.split("|")
+              Page {
+                  SectionTitle("WiFi Scanner", "Discover responding devices on your connected LAN")
+                  PanelCard {
+                      Text("CURRENT NETWORK", color = Blue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                      InfoRow("WiFi / SSID", parts.firstOrNull() ?: "Unavailable")
+                      InfoRow("Local IP", info.ip)
+                      InfoRow("Gateway", info.gateway)
+                      InfoRow("Subnet", "${info.mask} /${info.cidr}")
+                      InfoRow("Network range", if (parts.size > 1) "${parts[1]} – ${parts[1].substringBeforeLast(".")}.254" else "Unavailable")
+                  }
+                  ActionButton(if (scanning) "Scanning LAN…" else "Scan my /24 network", !scanning && info.ip != "Unavailable") {
+                      scanning = true; devices = emptyList()
+                      scope.launch {
+                          val found = withContext(Dispatchers.IO) {
+                              val prefix = info.ip.substringBeforeLast(".", "")
+                              if (prefix.isBlank()) emptyList() else {
+                                  val sem = Semaphore(48)
+                                  (1..254).map { n -> async { sem.withPermit { probeHost("$prefix.$n") } } }
+                                      .awaitAll().filterNotNull()
+                                      .sortedBy { it.substringBefore(" ").substringAfterLast(".").toInt() }
+                              }
+                          }
+                          devices = found
+                          scanning = false
+                          onLog("LAN scan: ${found.size} responding device(s)")
+                      }
+                  }
+                  Text("Found devices: ${devices.size}", color = Color.White, fontWeight = FontWeight.Bold)
+                  if (devices.isEmpty()) Text("No results yet. Some devices block ping/ICMP, so a silent device may still be online.", color = Muted, fontSize = 12.sp)
+                  devices.forEach { PanelCard { ResultText(it) } }
+              }
+          }
+          fun pingHost(host: String): String {
+              require(host.isNotBlank()) { "Enter an IP address or hostname." }
+              val proc = Runtime.getRuntime().exec(arrayOf("ping", "-c", "4", "-W", "2", host))
+              val output = proc.inputStream.bufferedReader().use { it.readText() }
+              proc.waitFor()
+              return output.ifBlank { "Ping returned no output. The host may block ICMP." }
+          }
+          @Composable
+          fun PingScreen(onLog: (String) -> Unit) {
+              val scope = rememberCoroutineScope()
+              var host by remember { muta
